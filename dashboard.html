@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plant Watering Dashboard</title>
+
+<!-- Firebase SDK -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+<style>
+  /* ===== Reset & Base ===== */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #0f1117;
+    --bg2:       #1a1d27;
+    --bg3:       #23263a;
+    --card:      #1e2130;
+    --border:    #2e3250;
+    --text:      #e8eaf6;
+    --muted:     #8892b0;
+    --green:     #00e676;
+    --green-d:   #00c853;
+    --blue:      #448aff;
+    --amber:     #ffab40;
+    --red:       #ff5252;
+    --teal:      #1de9b6;
+    --radius:    14px;
+    --radius-sm: 8px;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    padding-bottom: 40px;
+  }
+
+  /* ===== Header ===== */
+  header {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .header-left { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 38px; height: 38px;
+    background: linear-gradient(135deg, #00e676, #1de9b6);
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px;
+  }
+  header h1 { font-size: 18px; font-weight: 600; }
+  header p  { font-size: 12px; color: var(--muted); margin-top: 1px; }
+
+  .status-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--muted); display: inline-block;
+    margin-right: 6px;
+    box-shadow: 0 0 0 0 var(--muted);
+    transition: all .3s;
+  }
+  .status-dot.online {
+    background: var(--green);
+    animation: pulse-dot 2s infinite;
+  }
+  @keyframes pulse-dot {
+    0%   { box-shadow: 0 0 0 0 rgba(0,230,118,.6); }
+    70%  { box-shadow: 0 0 0 8px rgba(0,230,118,0); }
+    100% { box-shadow: 0 0 0 0 rgba(0,230,118,0); }
+  }
+  #last-update { font-size: 12px; color: var(--muted); }
+
+  /* ===== Layout ===== */
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+
+  /* ===== Metric Cards (top row) ===== */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .metric-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color .2s;
+  }
+  .metric-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  }
+  .metric-card.soil::before  { background: var(--amber); }
+  .metric-card.temp::before  { background: var(--red); }
+  .metric-card.hum::before   { background: var(--blue); }
+  .metric-card.pump::before  { background: var(--green); }
+
+  .metric-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 8px; }
+  .metric-value { font-size: 36px; font-weight: 700; line-height: 1; }
+  .metric-unit  { font-size: 16px; color: var(--muted); margin-left: 2px; }
+  .metric-icon  { position: absolute; right: 16px; top: 16px; font-size: 28px; opacity: .15; }
+
+  /* Soil Gauge */
+  .gauge-wrap { position: relative; width: 100px; height: 56px; margin: 8px 0; }
+  .gauge-bg, .gauge-fill {
+    fill: none; stroke-width: 10;
+    stroke-linecap: round;
+    transition: stroke-dashoffset .6s ease, stroke .4s;
+  }
+  .gauge-bg   { stroke: var(--border); }
+  .gauge-fill { stroke: var(--amber); }
+
+  /* Pump Status Badge */
+  .pump-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 12px; border-radius: 20px;
+    font-size: 13px; font-weight: 600;
+    margin-top: 8px;
+    transition: all .3s;
+  }
+  .pump-badge.on  { background: rgba(0,230,118,.15); color: var(--green); }
+  .pump-badge.off { background: rgba(136,146,176,.1); color: var(--muted); }
+
+  /* ===== Control Panel ===== */
+  .controls-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .control-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+  }
+  .control-title {
+    font-size: 13px; font-weight: 600;
+    color: var(--muted); text-transform: uppercase;
+    letter-spacing: .8px; margin-bottom: 16px;
+  }
+
+  /* Toggle Switch */
+  .toggle-row {
+    display: flex; align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .toggle-label { font-size: 14px; }
+  .toggle-sub   { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .switch { position: relative; width: 52px; height: 28px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider-sw {
+    position: absolute; inset: 0;
+    background: var(--bg3);
+    border-radius: 28px;
+    cursor: pointer;
+    transition: background .3s;
+    border: 1px solid var(--border);
+  }
+  .slider-sw::before {
+    content: '';
+    position: absolute;
+    width: 20px; height: 20px;
+    left: 4px; top: 3px;
+    background: var(--muted);
+    border-radius: 50%;
+    transition: all .3s;
+  }
+  .switch input:checked + .slider-sw { background: rgba(0,230,118,.25); border-color: var(--green-d); }
+  .switch input:checked + .slider-sw::before { transform: translateX(24px); background: var(--green); }
+
+  /* Pump Button */
+  .pump-btn {
+    width: 100%; padding: 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg3);
+    color: var(--text);
+    font-size: 15px; font-weight: 600;
+    cursor: pointer; transition: all .2s;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .pump-btn:hover { border-color: var(--green); }
+  .pump-btn.active {
+    background: rgba(0,230,118,.12);
+    border-color: var(--green);
+    color: var(--green);
+    box-shadow: 0 0 20px rgba(0,230,118,.15);
+  }
+  .pump-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  /* Sliders */
+  .slider-group { margin-bottom: 16px; }
+  .slider-header { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+  .slider-name { color: var(--muted); }
+  .slider-val  { font-weight: 600; color: var(--amber); }
+  input[type=range] {
+    width: 100%; height: 6px;
+    -webkit-appearance: none;
+    background: var(--bg3);
+    border-radius: 3px;
+    outline: none;
+    cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--amber);
+    cursor: pointer;
+    border: 2px solid var(--bg);
+    box-shadow: 0 0 6px rgba(255,171,64,.4);
+  }
+  .slider-apply {
+    margin-top: 12px; width: 100%;
+    padding: 9px; border-radius: var(--radius-sm);
+    background: var(--blue); color: #fff;
+    border: none; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: opacity .2s;
+  }
+  .slider-apply:hover { opacity: .85; }
+
+  /* ===== Chart Card ===== */
+  .chart-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  .chart-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 16px; flex-wrap: wrap; gap: 8px;
+  }
+  .chart-title { font-size: 14px; font-weight: 600; }
+  .tab-group   { display: flex; gap: 4px; }
+  .tab-btn {
+    padding: 5px 12px; border-radius: 6px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted); font-size: 12px;
+    cursor: pointer; transition: all .2s;
+  }
+  .tab-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .chart-container { position: relative; height: 220px; }
+
+  /* ===== Toast ===== */
+  .toast {
+    position: fixed; bottom: 24px; right: 24px;
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 12px 18px;
+    font-size: 13px; z-index: 999;
+    transform: translateY(80px); opacity: 0;
+    transition: all .3s;
+    max-width: 280px;
+  }
+  .toast.show { transform: translateY(0); opacity: 1; }
+  .toast.success { border-left: 3px solid var(--green); }
+  .toast.error   { border-left: 3px solid var(--red); }
+
+  /* ===== Responsive ===== */
+  @media (max-width: 480px) {
+    header h1 { font-size: 15px; }
+    .metric-value { font-size: 28px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header>
+  <div class="header-left">
+    <div class="logo">🌿</div>
+    <div>
+      <h1>Plant Watering</h1>
+      <p>ESP32 + Firebase Realtime</p>
+    </div>
+  </div>
+  <div style="text-align:right">
+    <div><span class="status-dot" id="dot"></span><span id="conn-status" style="font-size:13px">Connecting...</span></div>
+    <div id="last-update">--</div>
+  </div>
+</header>
+
+<main>
+
+  <!-- ===== Metric Cards ===== -->
+  <div class="metrics-grid">
+
+    <!-- Soil Moisture -->
+    <div class="metric-card soil">
+      <div class="metric-label">Soil Moisture</div>
+      <div class="metric-value" id="soil-val">--<span class="metric-unit">%</span></div>
+      <div class="gauge-wrap">
+        <svg viewBox="0 0 120 60" width="120" height="60">
+          <path class="gauge-bg"   d="M10,55 A50,50 0 0,1 110,55" />
+          <path class="gauge-fill" id="gauge-path" d="M10,55 A50,50 0 0,1 110,55"
+                stroke-dasharray="157" stroke-dashoffset="157"/>
+        </svg>
+      </div>
+      <div id="soil-label" style="font-size:12px;color:var(--muted)">--</div>
+      <span class="metric-icon">🌱</span>
+    </div>
+
+    <!-- Temperature -->
+    <div class="metric-card temp">
+      <div class="metric-label">Temperature</div>
+      <div class="metric-value" id="temp-val">--<span class="metric-unit">°C</span></div>
+      <div style="margin-top:10px;font-size:12px;color:var(--muted)" id="temp-feel">--</div>
+      <span class="metric-icon">🌡️</span>
+    </div>
+
+    <!-- Humidity -->
+    <div class="metric-card hum">
+      <div class="metric-label">Humidity</div>
+      <div class="metric-value" id="hum-val">--<span class="metric-unit">%</span></div>
+      <div style="margin-top:10px;font-size:12px;color:var(--muted)" id="hum-feel">--</div>
+      <span class="metric-icon">💧</span>
+    </div>
+
+    <!-- Pump -->
+    <div class="metric-card pump">
+      <div class="metric-label">Pump Status</div>
+      <div style="margin-top:8px">
+        <div id="pump-badge" class="pump-badge off">⏹ OFF</div>
+      </div>
+      <div style="margin-top:12px;font-size:12px;color:var(--muted)" id="mode-label">Mode: AUTO</div>
+      <span class="metric-icon">⚡</span>
+    </div>
+
+  </div>
+
+  <!-- ===== Controls ===== -->
+  <div class="controls-grid">
+
+    <!-- Pump & Mode -->
+    <div class="control-card">
+      <div class="control-title">Control Panel</div>
+
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-label">Auto Mode</div>
+          <div class="toggle-sub">ស្វ័យប្រវត្ដិ Pump តាម Threshold</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="auto-toggle" checked onchange="setAutoMode(this.checked)">
+          <span class="slider-sw"></span>
+        </label>
+      </div>
+
+      <button class="pump-btn" id="pump-btn" onclick="togglePump()" disabled>
+        <span id="pump-btn-icon">⏹</span>
+        <span id="pump-btn-text">Pump OFF</span>
+      </button>
+      <div style="font-size:11px;color:var(--muted);margin-top:8px;text-align:center">
+        បិទ Auto Mode ដើម្បីគ្រប់គ្រង Pump ដោយដៃ
+      </div>
+    </div>
+
+    <!-- Thresholds -->
+    <div class="control-card">
+      <div class="control-title">Watering Thresholds</div>
+
+      <div class="slider-group">
+        <div class="slider-header">
+          <span class="slider-name">ដីស្ងួត — Pump ON ពេល &lt;</span>
+          <span class="slider-val" id="dry-display">30%</span>
+        </div>
+        <input type="range" id="dry-slider" min="10" max="50" value="30"
+               oninput="document.getElementById('dry-display').textContent=this.value+'%'">
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-header">
+          <span class="slider-name">ដីសើម — Pump OFF ពេល &gt;</span>
+          <span class="slider-val" id="wet-display">60%</span>
+        </div>
+        <input type="range" id="wet-slider" min="50" max="90" value="60"
+               oninput="document.getElementById('wet-display').textContent=this.value+'%'">
+      </div>
+
+      <button class="slider-apply" onclick="applyThresholds()">Apply Thresholds</button>
+    </div>
+
+  </div>
+
+  <!-- ===== History Chart ===== -->
+  <div class="chart-card">
+    <div class="chart-header">
+      <div class="chart-title">Data History</div>
+      <div class="tab-group">
+        <button class="tab-btn active" onclick="switchChart('soil',this)">Soil</button>
+        <button class="tab-btn" onclick="switchChart('temp',this)">Temp</button>
+        <button class="tab-btn" onclick="switchChart('humidity',this)">Humidity</button>
+      </div>
+    </div>
+    <div class="chart-container">
+      <canvas id="history-chart"></canvas>
+    </div>
+  </div>
+
+</main>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<!-- ===== Firebase Config ===== -->
+<script>
+// ← ដាក់ Config Firebase របស់អ្នកនៅទីនេះ
+const firebaseConfig = {
+  apiKey:            "YOUR_API_KEY",
+  authDomain:        "YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL:       "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+  projectId:         "YOUR_PROJECT_ID",
+  storageBucket:     "YOUR_PROJECT_ID.appspot.com",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId:             "YOUR_APP_ID"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db   = firebase.database();
+const auth = firebase.auth();
+
+// ===== Auth =====
+auth.signInWithEmailAndPassword("esp32@plant.com", "esp32password123")
+  .then(() => {
+    console.log("Auth OK");
+    startListening();
+  })
+  .catch(e => {
+    showToast("Auth error: " + e.message, "error");
+    console.error(e);
+  });
+
+// ===== Real-time Listeners =====
+function startListening() {
+  // Sensor data
+  db.ref("/sensors").on("value", snap => {
+    const d = snap.val();
+    if (!d) return;
+
+    setOnline();
+
+    // Soil
+    const soil = d.soil ?? 0;
+    document.getElementById("soil-val").innerHTML =
+      soil + '<span class="metric-unit">%</span>';
+    updateGauge(soil);
+    const soilLabel = soil < 30 ? "🔴 ស្ងួតពេក — ត្រូវទឹក!" :
+                      soil < 60 ? "🟡 ល្មម" : "🟢 សើមល្អ";
+    document.getElementById("soil-label").textContent = soilLabel;
+
+    // Temperature
+    const temp = (d.temperature ?? 0).toFixed(1);
+    document.getElementById("temp-val").innerHTML =
+      temp + '<span class="metric-unit">°C</span>';
+    document.getElementById("temp-feel").textContent =
+      temp < 20 ? "❄ ត្រជាក់" : temp < 30 ? "🌤 ល្មម" :
+      temp < 35 ? "☀ ក្ដៅ" : "🔥 ក្ដៅខ្លាំង";
+
+    // Humidity
+    const hum = (d.humidity ?? 0).toFixed(1);
+    document.getElementById("hum-val").innerHTML =
+      hum + '<span class="metric-unit">%</span>';
+    document.getElementById("hum-feel").textContent =
+      hum < 30 ? "🏜 ស្ងួត" : hum < 60 ? "✅ ស្រស់" : "💦 សើម";
+
+    // Pump badge
+    const pump = d.pumpStatus ?? false;
+    const badge = document.getElementById("pump-badge");
+    badge.textContent = pump ? "▶ ON" : "⏹ OFF";
+    badge.className = "pump-badge " + (pump ? "on" : "off");
+    updatePumpBtn(pump);
+
+    // Last updated
+    const t = new Date();
+    document.getElementById("last-update").textContent =
+      "Updated: " + t.toLocaleTimeString("km-KH");
+  });
+
+  // Control sync (read thresholds & mode set from ESP32)
+  db.ref("/control").on("value", snap => {
+    const c = snap.val();
+    if (!c) return;
+    if (c.autoMode !== undefined) {
+      document.getElementById("auto-toggle").checked = c.autoMode;
+      document.getElementById("pump-btn").disabled = c.autoMode;
+      document.getElementById("mode-label").textContent =
+        "Mode: " + (c.autoMode ? "AUTO" : "MANUAL");
+    }
+    if (c.dryThreshold) {
+      document.getElementById("dry-slider").value = c.dryThreshold;
+      document.getElementById("dry-display").textContent = c.dryThreshold + "%";
+    }
+    if (c.wetThreshold) {
+      document.getElementById("wet-slider").value = c.wetThreshold;
+      document.getElementById("wet-display").textContent = c.wetThreshold + "%";
+    }
+  });
+
+  // History chart
+  db.ref("/history").limitToLast(20).on("value", snap => {
+    const raw = snap.val();
+    if (!raw) return;
+    const entries = Object.values(raw);
+    historyData.soil     = entries.map(e => e.soil ?? 0);
+    historyData.temp     = entries.map(e => +(e.temperature ?? 0).toFixed(1));
+    historyData.humidity = entries.map(e => +(e.humidity ?? 0).toFixed(1));
+    historyData.labels   = entries.map((_, i) => "#" + (i + 1));
+    refreshChart();
+  });
+}
+
+// ===== Controls =====
+let pumpState = false;
+
+function togglePump() {
+  pumpState = !pumpState;
+  db.ref("/control/pump").set(pumpState)
+    .then(() => showToast("Pump " + (pumpState ? "ON ✅" : "OFF ⏹"), "success"))
+    .catch(() => showToast("Error — retry", "error"));
+}
+
+function updatePumpBtn(state) {
+  pumpState = state;
+  const btn = document.getElementById("pump-btn");
+  document.getElementById("pump-btn-icon").textContent = state ? "▶" : "⏹";
+  document.getElementById("pump-btn-text").textContent = state ? "Pump ON" : "Pump OFF";
+  btn.className = "pump-btn" + (state ? " active" : "");
+}
+
+function setAutoMode(val) {
+  db.ref("/control/autoMode").set(val)
+    .then(() => {
+      document.getElementById("pump-btn").disabled = val;
+      document.getElementById("mode-label").textContent = "Mode: " + (val ? "AUTO" : "MANUAL");
+      showToast("Mode: " + (val ? "AUTO" : "MANUAL"), "success");
+    });
+}
+
+function applyThresholds() {
+  const dry = parseInt(document.getElementById("dry-slider").value);
+  const wet = parseInt(document.getElementById("wet-slider").value);
+  if (dry >= wet) {
+    showToast("Dry% ត្រូវតិចជាង Wet%!", "error");
+    return;
+  }
+  db.ref("/control").update({ dryThreshold: dry, wetThreshold: wet })
+    .then(() => showToast("Threshold saved: " + dry + "% / " + wet + "%", "success"))
+    .catch(() => showToast("Save failed", "error"));
+}
+
+// ===== Gauge =====
+function updateGauge(pct) {
+  const total = 157;
+  const offset = total - (total * pct / 100);
+  const path = document.getElementById("gauge-path");
+  path.style.strokeDashoffset = offset;
+  path.style.stroke = pct < 30 ? "var(--red)" : pct < 60 ? "var(--amber)" : "var(--green)";
+}
+
+// ===== Chart =====
+let chartMode = "soil";
+const historyData = { labels: [], soil: [], temp: [], humidity: [] };
+
+const chartColors = {
+  soil:     { color: "#ffab40", label: "Soil (%)" },
+  temp:     { color: "#ff5252", label: "Temp (°C)" },
+  humidity: { color: "#448aff", label: "Humidity (%)" }
+};
+
+const ctx = document.getElementById("history-chart").getContext("2d");
+const chart = new Chart(ctx, {
+  type: "line",
+  data: {
+    labels: [],
+    datasets: [{
+      label: "Soil (%)",
+      data: [],
+      borderColor: "#ffab40",
+      backgroundColor: "rgba(255,171,64,0.08)",
+      borderWidth: 2,
+      pointRadius: 4,
+      pointBackgroundColor: "#ffab40",
+      tension: 0.4,
+      fill: true
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { labels: { color: "#8892b0", font: { size: 12 } } }
+    },
+    scales: {
+      x: { ticks: { color: "#8892b0" }, grid: { color: "rgba(46,50,80,.5)" } },
+      y: { ticks: { color: "#8892b0" }, grid: { color: "rgba(46,50,80,.5)" } }
+    }
+  }
+});
+
+function refreshChart() {
+  const c = chartColors[chartMode];
+  chart.data.labels               = historyData.labels;
+  chart.data.datasets[0].data     = historyData[chartMode];
+  chart.data.datasets[0].label    = c.label;
+  chart.data.datasets[0].borderColor     = c.color;
+  chart.data.datasets[0].pointBackgroundColor = c.color;
+  chart.data.datasets[0].backgroundColor = c.color + "15";
+  chart.update();
+}
+
+function switchChart(mode, btn) {
+  chartMode = mode;
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  refreshChart();
+}
+
+// ===== Online Status =====
+let onlineTimer;
+function setOnline() {
+  const dot = document.getElementById("dot");
+  const txt = document.getElementById("conn-status");
+  dot.classList.add("online");
+  txt.textContent = "Online";
+  txt.style.color = "var(--green)";
+  clearTimeout(onlineTimer);
+  onlineTimer = setTimeout(() => {
+    dot.classList.remove("online");
+    txt.textContent = "No data";
+    txt.style.color = "var(--muted)";
+  }, 10000);
+}
+
+// ===== Toast =====
+let toastTimer;
+function showToast(msg, type = "success") {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = "toast show " + type;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = "toast", 3000);
+}
+</script>
+</body>
+</html>
